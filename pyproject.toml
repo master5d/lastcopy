@@ -1,0 +1,28 @@
+[build-system]
+requires = ["flit_core==4.2.0"]
+build-backend = "flit_core.buildapi"
+
+[project]
+name = "lastcopy"
+version = "0.1.0"
+description = "Find the Git work that exists only on this disk before you wipe it."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Sasha Mamaev", email = "161672526+master5d@users.noreply.github.com"}]
+
+[project.urls]
+Source = "https://github.com/master5d/lastcopy"
+Issues = "https://github.com/master5d/lastcopy/issues"
+
+[project.scripts]
+lastcopy = "lastcopy.cli:main"
+lastcopy-example = "lastcopy.example:main"
+
+[tool.flit.sdist]
+include = ["README.md", "SPEC.md", "SECURITY.md", "CONTRIBUTING.md", "tests/", ".gitattributes", ".gitignore", ".github/workflows/tests.yml"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
