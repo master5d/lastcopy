@@ -29,6 +29,7 @@ INSTALLED = ("node_modules", ".venv", "venv", "site-packages", "__pycache__", ".
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1", "[::1]")
 IN_PROGRESS = {"MERGE_HEAD": "merge", "CHERRY_PICK_HEAD": "cherry-pick", "REVERT_HEAD": "revert", "BISECT_LOG": "bisect",
                "rebase-merge": "rebase", "rebase-apply": "rebase"}
+ACCEPTED_LFS = "accepted without a check (--accept-lfs)"
 LIMITS = ("files outside git repositories, the text of a local annotated tag, repository settings in .git/config, "
           "edits whose size and modification time were both kept")
 
@@ -45,9 +46,10 @@ def find_repos(roots: list[Path], skip: list[Path] = ()) -> tuple[list[Path], li
             problems.append(f"{root}: no such folder")
             continue
         for here, dirs, files in os.walk(root, onerror=lambda e: problems.append(f"{e.filename}: {e.strerror}")):
-            if ".git" in dirs or ".git" in files:
+            # Windows and macOS keep the letter case of a name but ignore it, and so does git there: .GIT is a .git too.
+            if any(name.lower() == ".git" for name in (*dirs, *files)) and os.path.lexists(os.path.join(here, ".git")):
                 found.append(Path(here))
-                dirs[:] = [d for d in dirs if d != ".git"]
+                dirs[:] = [d for d in dirs if d.lower() != ".git"]
             elif "HEAD" in files and {"objects", "refs"} <= set(dirs):
                 found.append(Path(here))
                 dirs[:] = []
@@ -74,14 +76,14 @@ def pick(paths: list[Path], runner: Callable) -> tuple[list[tuple[Path, Path]], 
         if home not in homes or home.parent == path.resolve():
             homes[home] = path
     top = [(path, home) for home, path in homes.items()
-           if not any((other / "modules") in home.parents for other in homes)]
+           if not any(other in home.parents for other in homes)]  # in modules/, or in worktrees/<name>/modules/
     return sorted(top), problems
 
 
 def examine(path: Path, home: Path, runner: Callable = run, *, fetch: bool = False,
             trust_local_origin: bool = False, accept_lfs: bool = False, accept_ignored: bool = False) -> dict[str, Any]:
-    """{path, host, losses, unknown, notes} of one repository."""
-    out: dict[str, Any] = {"path": str(path), "host": None, "losses": [], "unknown": [], "notes": []}
+    """{path, host, losses, unknown, notes, read} of one repository; read - the checkouts that this answer covers."""
+    out: dict[str, Any] = {"path": str(path), "host": None, "losses": [], "unknown": [], "notes": [], "read": [str(path.resolve())]}
     losses, unknown, notes = out["losses"], out["unknown"], out["notes"]
     try:
         if _git(path, runner, "rev-parse", "--is-bare-repository") == "true":
@@ -98,7 +100,7 @@ def examine(path: Path, home: Path, runner: Callable = run, *, fetch: bool = Fal
     _commits(path, runner, rec, losses, unknown)
     _origin(rec, trust_local_origin, losses, unknown)
     _submodules(rec, trust_local_origin, losses, unknown)
-    _beside_git(path, home, runner, rec, accept_lfs, accept_ignored, losses, unknown, notes)
+    out["read"] = sorted({*out["read"], *map(str, _beside_git(path, home, runner, rec, accept_lfs, accept_ignored, losses, unknown, notes))})
     out["host"] = rec["origin_host"] if rec["has_origin"] else None
     return out
 
@@ -111,6 +113,10 @@ def _working_files(rec: dict, losses: list, unknown: list) -> None:
             losses.append(f"worktree {where}: {count} uncommitted file(s): commit and push them")
     if rec["stashes"]:
         losses.append(f"{rec['stashes']} stash(es): push does not carry them; `git stash branch <name>` puts one on a new branch; commit it there, then push")
+    for w in rec["worktrees"]:  # the walk in _beside_git scans the submodules of a linked worktree; other reasons stay
+        why = [x for x in (w.get("error") or "").split("; ") if x and x != repo_scan.SIDE_SUBMODULES_REASON]
+        if why and not any(str(Path(w["path"])) in e or w["path"] in e for e in rec["errors"]):
+            unknown.append(f"worktree {w['path']}: {'; '.join(why)}")
     for item in rec["hidden"]:
         if item["edits"]:
             losses.append(f"{item['path']}: {item['edits']} edited file(s) that `git status` hides: "
@@ -203,18 +209,32 @@ def _submodules(rec: dict, trust_local: bool, losses: list, unknown: list) -> No
 
 
 def _beside_git(path: Path, home: Path, runner: Callable, rec: dict, accept_lfs: bool, accept_ignored: bool,
-                losses: list, unknown: list, notes: list) -> None:
-    """What never travels with a push: ignored files, LFS content, hooks, dropped commits, half-done operations."""
-    tops = [path, *(Path(w["path"]) for w in rec["worktrees"] if not w.get("main") and not w.get("bare") and not w.get("error"))]
-    trees = [(top, "" if top == path else f"worktree {top}: ") for top in tops]
-    for tree, label in trees:  # grows: the submodules of a tree follow it
+                losses: list, unknown: list, notes: list) -> set[Path]:
+    """What never travels with a push: ignored files, LFS content, hooks, dropped commits, half-done operations.
+    -> every checkout it has read: the repository, its linked worktrees, its submodules and their linked worktrees."""
+    trees = [(path, "", rec["worktrees"])]
+    seen: set[Path] = set()
+    stores: dict[Path, tuple[Path, str]] = {}  # git folder -> one of its checkouts
+    for tree, label, side in trees:  # grows: the linked worktrees and the submodules of a tree follow it
+        if tree.resolve() in seen:
+            continue
+        seen.add(tree.resolve())
         try:
-            trees += [(tree / rel, f"{label}submodule {rel}: ") for rel in repo_scan._index_gitlinks(tree, runner)
+            trees += [(tree / rel, f"{label}submodule {rel}: ", None) for rel in repo_scan._index_gitlinks(tree, runner)
                       if os.path.lexists(tree / rel / ".git")]
+            store = Path(_git(tree, runner, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
+            if store not in stores:
+                stores[store] = (tree, label)
+                side = repo_scan._listed_worktrees(tree, runner) if side is None else side
+                trees += [(Path(w["path"]), f"{label}worktree {w['path']}: ", []) for w in side
+                          if not w.get("bare") and os.path.lexists(Path(w["path"]) / ".git")]
+            if _git_opt(tree, runner, "config", "--get", "lfs.storage"):
+                text = f"{label}Git LFS keeps its files in a folder of its own (lfs.storage): "
+                (notes if accept_lfs else unknown).append(text + (ACCEPTED_LFS if accept_lfs else _push_lfs(tree)))
             ignored = repo_scan._scan_ignored(tree, runner, [])
             precious = _precious_files(tree, runner) if ignored else []
         except GitError as e:
-            unknown.append(f"{label}ignored files were not listed: {e}")
+            unknown.append(f"{label}files beside git were not listed: {e}")
             continue
         if precious:
             if accept_ignored:
@@ -227,23 +247,16 @@ def _beside_git(path: Path, home: Path, runner: Callable, rec: dict, accept_lfs:
             notes.append(f"{label}{len(rest)} other ignored item(s): {_some(rest, 3)}")
     try:
         lfs = _lfs_objects(home)
-        elsewhere = _git_opt(path, runner, "config", "--get", "lfs.storage")
         hooks = [p.name for p in (home / "hooks").iterdir() if p.suffix != ".sample"] if (home / "hooks").is_dir() else []
         started = sorted({word for name, word in IN_PROGRESS.items() if os.path.lexists(home / name)})
     except OSError as e:
         unknown.append(f"the git folder was not read: {e.strerror}")
-        return
-    except GitError as e:
-        unknown.append(f"Git LFS settings were not read: {e}")
-        return
-    if elsewhere and not accept_lfs:
-        unknown.append("Git LFS keeps its files in a folder of its own (lfs.storage): run `git lfs push --all origin`, "
-                       "then pass --accept-lfs")
-    if lfs:
-        text = f"{lfs} Git LFS object(s): "
+        return seen
+    for store, count in lfs.items():
+        tree, label = stores.get(store, (store, f"{store}: "))
+        text = f"{label}{count} Git LFS object(s): "
         (notes if accept_lfs else unknown).append(text + (
-            "accepted without a check (--accept-lfs)" if accept_lfs else
-            "a push can leave their content behind; run `git lfs push --all origin`, then pass --accept-lfs"))
+            ACCEPTED_LFS if accept_lfs else f"a push can leave their content behind; {_push_lfs(tree)}"))
     if hooks:
         notes.append(f"own git hooks: {_some(sorted(hooks))}")
     if started:
@@ -253,11 +266,16 @@ def _beside_git(path: Path, home: Path, runner: Callable, rec: dict, accept_lfs:
         fetched = _only_fetched(path, runner, rec)
     except (GitError, ValueError) as e:
         notes.append(f"dropped commits were not counted: {e}")
-        return
+        return seen
     if dropped:
         notes.append(f"{dropped} dropped commit(s) are left only in the reflog")
     if fetched:
         notes.append(f"{fetched} fetched commit(s) are on no branch of the server any more")
+    return seen
+
+
+def _push_lfs(tree: Path) -> str:
+    return f'run `git -C "{tree}" lfs push --all origin`, then pass --accept-lfs'
 
 
 def _only_fetched(path: Path, runner: Callable, rec: dict) -> int:
@@ -280,14 +298,17 @@ def _precious_files(tree: Path, runner: Callable) -> list[str]:
     return sorted(name for name in names if _is_precious(name))
 
 
-def _lfs_objects(home: Path) -> int:
-    """Git LFS files of the repository and of its submodules, which live in modules/ of the git folder."""
-    count = 0
+def _lfs_objects(home: Path) -> dict[Path, int]:
+    """{git folder: number of Git LFS files} of the repository and of its submodules, whose git folders are in modules/.
+    A submodule can have any name, also "objects" or "lfs", so a git folder is known by its content."""
+    counts: dict[Path, int] = {}
     for here, dirs, files in os.walk(home, onerror=_raise):
-        if Path(here).name == "lfs" and "objects" in dirs:
-            count += sum(len(names) for _, _, names in os.walk(Path(here) / "objects", onerror=_raise))
-        dirs[:] = [d for d in dirs if d != "objects"]
-    return count
+        if "HEAD" in files and "objects" in dirs:
+            count = sum(len(names) for _, _, names in os.walk(Path(here) / "lfs" / "objects", onerror=_raise))
+            if count:
+                counts[Path(here).resolve()] = count
+            dirs[:] = [d for d in dirs if d not in ("objects", "lfs")]
+    return counts
 
 
 def _is_precious(name: str) -> bool:
@@ -308,6 +329,9 @@ def check(roots: list[Path], runner: Callable = run, *, skip: list[Path] = (), *
     problems += more
     with ThreadPoolExecutor(max_workers=8) as pool:
         repos = list(pool.map(lambda item: examine(*item, runner, **options), chosen))
+    read = {os.path.normcase(tree) for r in repos for tree in r["read"]}
+    problems += [f"{p}: found, but no scan covered it: scan this folder on its own" for p in paths
+                 if os.path.normcase(p.resolve()) not in read and not any(x.startswith(f"{p}: ") for x in problems)]
     if not repos and not problems:
         problems.append("no git repositories found")
     verdict = (LOSS if any(r["losses"] for r in repos)

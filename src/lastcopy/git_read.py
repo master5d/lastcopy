@@ -79,7 +79,7 @@ def run(cmd: list[str], *, input: str | bytes | None = None, timeout: float | No
         text: bool = False, encoding: str | None = None, errors: str | None = None, **options) -> subprocess.CompletedProcess:
     """subprocess.run with captured output and a time limit that holds. git starts helpers (git-remote-https, ssh).
     subprocess.run kills git alone; on Windows it then waits for as long as a helper keeps the output pipe open.
-    Here the output goes to files, and the whole process tree is killed."""
+    Here the output goes to files, and the whole process tree is killed. TimeoutExpired does not carry the output."""
     text = text or bool(encoding or errors)
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err, tempfile.TemporaryFile() as given:
         if input is not None:

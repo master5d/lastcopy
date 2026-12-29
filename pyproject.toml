@@ -21,7 +21,7 @@ lastcopy = "lastcopy.cli:main"
 lastcopy-example = "lastcopy.example:main"
 
 [tool.flit.sdist]
-include = ["README.md", "SPEC.md", "SECURITY.md", "CONTRIBUTING.md", "tests/", ".gitattributes", ".gitignore", ".github/workflows/tests.yml"]
+include = ["README.md", "SPEC.md", "SECURITY.md", "CONTRIBUTING.md", "tests/", ".gitattributes", ".gitignore", ".github/workflows/tests.yml", ".github/workflows/publish.yml"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

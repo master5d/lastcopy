@@ -34,6 +34,12 @@ Each promise has a test in `tests/test_lastcopy.py`. The tests build real reposi
 | Git LFS content is `NOT CHECKED` until you answer for it. | `test_lfs_content_is_unknown_until_the_person_answers_for_it` |
 | An ignored `.env` file is found inside an ignored folder, and not inside installed packages. | `test_ignored_file_inside_an_ignored_folder_is_a_loss` |
 | An ignored `.env` file and Git LFS content are found inside a submodule. | `test_submodule_files_that_no_push_carries_are_named` |
+| The kinds of loss that the example shows also stop the wipe inside a submodule. | `test_each_loss_inside_a_submodule_stops_the_wipe` |
+| They stop it in a linked worktree too, of the repository or of a submodule. | `test_each_loss_inside_a_linked_worktree_stops_the_wipe` |
+| A linked worktree with its own checkout of a submodule is covered with that checkout. | `test_linked_worktree_with_its_own_submodule_checkout_is_covered` |
+| Git LFS content is found whatever the name of the submodule is. A store in a folder of its own is `NOT CHECKED`. | `test_lfs_store_is_found_for_a_submodule_with_any_name_or_a_folder_of_its_own` |
+| Where the file system ignores letter case, `.GIT` is a repository too. | `test_letter_case_of_the_git_folder_name_hides_nothing` |
+| A repository folder that was found and that no scan covered makes the answer `NOT CHECKED`. | `test_checkout_that_no_scan_covers_is_not_checked` |
 | Ignored files stop the wipe until you say that you saved them. | `test_saved_ignored_files_no_longer_stop_the_wipe` |
 | A repository inside another one is found, also in an ignored folder. | `test_nested_and_deep_repositories_are_found` |
 | A linked worktree is counted with its repository. | `test_linked_worktree_is_not_a_second_repository` |
@@ -61,9 +67,10 @@ These folders hold installed packages and are not searched for such names:
 ## JSON
 
 The top level has `verdict`, `exit_code`, `repos`, `problems` and `skipped`. Each item of `repos`
-has `path`, `host`, `losses`, `unknown` and `notes`. The last three are lists of sentences for a
-person. Their wording can change in any version, so a script should read `exit_code` and count the
-items.
+has `path`, `host`, `losses`, `unknown`, `notes` and `read`. `losses`, `unknown` and `notes` are lists
+of sentences for a person. Their wording can change in any version, so a script should read
+`exit_code` and count the items. `read` lists the folders that the answer covers: the repository, its
+linked worktrees and its submodules.
 
 ## Out of scope
 

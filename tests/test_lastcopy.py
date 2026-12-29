@@ -251,8 +251,7 @@ def test_ignored_file_inside_an_ignored_folder_is_a_loss(repo):
 
 
 def test_submodule_files_that_no_push_carries_are_named(repo):
-    example.LOSSES["submodule"][0](repo)
-    git(repo / "lib", "checkout", "-q", "--", "a.txt")
+    example.add_library(repo)
     assert answer(repo)["exit_code"] == cli.SAFE
     home = repo / ".git/modules/lib"
     (home / "info/exclude").write_text(".env\n", encoding="utf-8")
@@ -260,4 +259,74 @@ def test_submodule_files_that_no_push_carries_are_named(repo):
     (home / "lfs/objects/ab").mkdir(parents=True)
     (home / "lfs/objects/ab/abcd").write_bytes(b"content")
     assert any(x.startswith("submodule lib: ignored by git") and ".env" in x for x in found(repo))
-    assert any(x.startswith("1 Git LFS object") for x in found(repo, "unknown"))
+    waiting = found(repo, "unknown")
+    assert any(x.startswith("submodule lib: 1 Git LFS object") and f'-C "{repo / "lib"}" lfs push' in x for x in waiting), waiting
+
+
+@pytest.mark.parametrize("name", [n for n in example.LOSSES if n != "submodule"])
+def test_each_loss_inside_a_submodule_stops_the_wipe(repo, name):
+    lib = example.add_library(repo)
+    assert answer(repo.parent)["exit_code"] == cli.SAFE
+    example.LOSSES[name][0](lib)
+    result = answer(repo.parent)
+    said = [x for r in result["repos"] for kind in ("losses", "unknown") for x in r[kind]]
+    assert result["exit_code"] != cli.SAFE and any("submodule lib: " in x for x in said), result
+
+
+@pytest.mark.parametrize("name", ["edit", "stash", "branch", "detached-head", "tag", "other-ref", "hidden-edit", "ignored-file"])
+@pytest.mark.parametrize("inside", [False, True], ids=["repository", "submodule"])
+def test_each_loss_inside_a_linked_worktree_stops_the_wipe(repo, name, inside):
+    owner = example.add_library(repo) if inside else repo
+    side = repo.parent / "side"
+    git(owner, "worktree", "add", "-q", "--detach", str(side))
+    assert answer(repo.parent)["exit_code"] == cli.SAFE
+    example.LOSSES[name][0](side)
+    assert answer(repo.parent)["exit_code"] == cli.LOSS
+
+
+def test_linked_worktree_with_its_own_submodule_checkout_is_covered(repo):
+    lib = example.add_library(repo)
+    side = repo.parent / "side"
+    git(repo, "worktree", "add", "-q", "--detach", str(side))
+    git(side, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init")
+    whole = answer(repo.parent)
+    assert whole["exit_code"] == cli.SAFE and len(whole["repos"]) == 1, whole
+    for place in (side, side / "lib"):
+        example.LOSSES["ignored-file"][0](place)
+        assert answer(repo)["exit_code"] == answer(repo.parent)["exit_code"] == cli.LOSS, place
+        (place / ".env").unlink()
+    git(side / "lib", "config", "lfs.storage", str(lib / "elsewhere"))
+    assert any("side: submodule lib: Git LFS" in x for x in found(repo, "unknown"))
+
+
+def test_lfs_store_is_found_for_a_submodule_with_any_name_or_a_folder_of_its_own(repo, tmp_path):
+    lib = example.add_library(repo, "objects")
+    assert answer(repo)["exit_code"] == cli.SAFE
+    store = Path(git(lib, "rev-parse", "--absolute-git-dir")) / "lfs/objects/ab"
+    store.mkdir(parents=True)
+    (store / "abcd").write_bytes(b"content")
+    assert any("submodule objects: 1 Git LFS object" in x for x in found(repo, "unknown"))
+    (store / "abcd").unlink()
+    git(lib, "config", "lfs.storage", str(tmp_path / "elsewhere"))
+    assert any("submodule objects: " in x and "lfs.storage" in x for x in found(repo, "unknown"))
+    assert answer(repo, accept_lfs=True)["exit_code"] == cli.SAFE
+
+
+def test_letter_case_of_the_git_folder_name_hides_nothing(repo):
+    side = repo.parent / "side"
+    git(repo, "worktree", "add", "-q", "--detach", str(side))
+    (side / ".git").rename(side / "tmp-name")
+    (side / "tmp-name").rename(side / ".GIT")
+    if not (side / ".git").exists():
+        pytest.skip("this file system sees two different names")
+    example.write(side / "a.txt")
+    assert side in cli.find_repos([repo.parent])[0]
+    assert cli.check([side], trust_local_origin=True)["exit_code"] == cli.LOSS
+
+
+def test_checkout_that_no_scan_covers_is_not_checked(repo, monkeypatch):
+    lib = example.add_library(repo)
+    read = cli.examine
+    monkeypatch.setattr(cli, "examine", lambda *a, **k: {**(r := read(*a, **k)), "read": r["read"][:1]})
+    result = answer(repo)
+    assert result["exit_code"] == cli.UNKNOWN and result["problems"] == [f"{lib}: found, but no scan covered it: scan this folder on its own"]

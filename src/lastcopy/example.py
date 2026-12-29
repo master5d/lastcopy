@@ -76,7 +76,7 @@ def _hidden(repo: Path) -> None:
 
 
 def _ignored(repo: Path) -> None:
-    write(repo / ".git" / "info" / "exclude", ".env\n")
+    write(repo / git(repo, "rev-parse", "--git-path", "info/exclude"), ".env\n")
     write(repo / ".env", "KEY=example\n")
 
 
@@ -91,13 +91,18 @@ def _autostash(repo: Path) -> None:
     git(repo, "rebase", "--autostash", "other", ok=False)  # stops on a conflict and keeps the edit of b.txt aside
 
 
-def _submodule(repo: Path) -> None:
+def add_library(repo: Path, name: str = "lib") -> Path:
+    """A submodule with nothing to lose."""
     library = pushed_repo(repo.parent.parent / "servers" / f"{repo.name}-lib-source",
                           repo.parent.parent / "servers" / f"{repo.name}-lib.git")
-    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", git(library, "remote", "get-url", "origin"), "lib")
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", git(library, "remote", "get-url", "origin"), name)
     git(repo, "commit", "-qm", "library")
     git(repo, "push", "-q", "origin", "main")
-    write(repo / "lib" / "a.txt")
+    return repo / name
+
+
+def _submodule(repo: Path) -> None:
+    write(add_library(repo) / "a.txt")
 
 
 # name: (how to build the loss, words the report must say)

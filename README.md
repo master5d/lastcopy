@@ -6,7 +6,7 @@ one answer: `SAFE TO WIPE`, `DO NOT WIPE` or `NOT CHECKED`. It lists what you wo
 how to save it.
 
 ```sh
-pipx install git+https://github.com/master5d/lastcopy
+pipx install lastcopy
 lastcopy path/to/your/code
 ```
 
@@ -100,7 +100,7 @@ lastcopy is not a backup tool. It copies nothing and pushes nothing.
 | `--skip FOLDER` | Does not search this folder. The answer names it. |
 | `--fetch` | Runs `git fetch` first. It deletes no branch and no tag. Use it if the answer says that this copy lacks a part of the history. |
 | `--accept-ignored` | You saved the ignored files yourself. |
-| `--accept-lfs` | You pushed the LFS content yourself. |
+| `--accept-lfs` | You pushed the LFS content of every repository and submodule that the answer names. |
 | `--trust-local-origin` | An `origin` given as a path is a network drive. |
 | `--notes` | Shows things that do not change the answer: own hooks, dropped commits, other ignored files. |
 | `--json` | Prints the result as JSON. |
@@ -113,6 +113,9 @@ repositories. There is no telemetry.
 
 Git runs programs that the settings of a repository name. Do not scan a repository folder that you
 got from someone you do not trust. [SECURITY.md](https://github.com/master5d/lastcopy/blob/main/SECURITY.md) says more.
+
+lastcopy does not wait for a password or for the passphrase of an SSH key. Sign in to your servers first,
+for example with `ssh-add`. A server that refuses makes the answer `NOT CHECKED`.
 
 You need Python 3.12 or newer, Git and, for the command above, [pipx](https://pipx.pypa.io). lastcopy installs no other packages.
 [SPEC.md](https://github.com/master5d/lastcopy/blob/main/SPEC.md) lists each promise with the test that proves it.
